@@ -321,27 +321,7 @@ class GameService:
                 midnight_bonus_breakdown=result_row.midnight_bonus_breakdown or {},
             )
 
-        yesterday = climb.day_date - timedelta(days=1)
-        y_q = await session.execute(
-            select(ClimbResult).where(
-                ClimbResult.player_id == player.id,
-                ClimbResult.day_date == yesterday,
-            )
-        )
-        y_res = y_q.scalar_one_or_none()
-        yesterday_bonus: YesterdayBonusView | None = None
-        if y_res is not None and y_res.midnight_bonus_km > 0:
-            yesterday_bonus = YesterdayBonusView(
-                day_date=y_res.day_date,
-                base_altitude_km=y_res.base_altitude_km,
-                midnight_bonus_km=y_res.midnight_bonus_km,
-                total_altitude_km=y_res.total_altitude_km,
-                layer_reached=y_res.layer_reached,
-                breakdown=y_res.midnight_bonus_breakdown or {},
-            )
-            if not y_res.midnight_bonus_revealed:
-                y_res.midnight_bonus_revealed = True
-                await session.commit()
+        yesterday_bonus = await self._load_yesterday_bonus(session, player.id, climb.day_date)
 
         return ClimbStateResponse(
             climb_id=climb.id,
@@ -363,6 +343,78 @@ class GameService:
             current_prompt=current_prompt,
             steps=steps,
             result=result_view,
+            yesterday_bonus=yesterday_bonus,
+            streak=StreakView(
+                current_streak=player.current_streak,
+                longest_streak=player.longest_streak,
+                last_completed_day=player.last_completed_day,
+            ),
+        )
+
+    async def _load_yesterday_bonus(
+        self, session: AsyncSession, player_id: str, target_day: date
+    ) -> YesterdayBonusView | None:
+        yesterday = target_day - timedelta(days=1)
+        y_q = await session.execute(
+            select(ClimbResult).where(
+                ClimbResult.player_id == player_id,
+                ClimbResult.day_date == yesterday,
+            )
+        )
+        y_res = y_q.scalar_one_or_none()
+        if y_res is None or y_res.midnight_bonus_km <= 0:
+            return None
+        bonus = YesterdayBonusView(
+            day_date=y_res.day_date,
+            base_altitude_km=y_res.base_altitude_km,
+            midnight_bonus_km=y_res.midnight_bonus_km,
+            total_altitude_km=y_res.total_altitude_km,
+            layer_reached=y_res.layer_reached,
+            breakdown=y_res.midnight_bonus_breakdown or {},
+        )
+        if not y_res.midnight_bonus_revealed:
+            y_res.midnight_bonus_revealed = True
+            await session.commit()
+        return bonus
+
+    async def preview_or_resume_climb(
+        self, session: AsyncSession, device_id: str, day_date: date | None = None
+    ) -> ClimbStateResponse:
+        """Return existing climb if started/completed, or a pre-flight state without starting the clock."""
+        target_day = day_date or _utc_today()
+        player = await self.get_or_create_player(session, device_id)
+        daily_cfg = await get_or_create_daily_config(
+            session, target_day, default_scoring_version=self.settings.default_scoring_version
+        )
+        climb_q = await session.execute(
+            select(Climb).where(Climb.player_id == player.id, Climb.day_date == target_day)
+        )
+        climb = climb_q.scalar_one_or_none()
+        if climb is not None:
+            return await self._build_climb_state(session, player, climb, daily_cfg)
+
+        rule_cfg = DailyRuleConfig.model_validate(daily_cfg.config_json)
+        yesterday_bonus = await self._load_yesterday_bonus(session, player.id, target_day)
+        return ClimbStateResponse(
+            climb_id="",
+            player_id=player.id,
+            device_id=player.device_id,
+            handle=player.handle,
+            day_date=target_day,
+            title=daily_cfg.title,
+            status="not_started",
+            current_step=0,
+            total_steps=len(rule_cfg.prompts),
+            timer_seconds=rule_cfg.timer_seconds,
+            seconds_remaining=float(rule_cfg.timer_seconds),
+            scoring_version=daily_cfg.scoring_version,
+            current_altitude_km=0.0,
+            max_altitude_km=rule_cfg.max_altitude_km,
+            current_layer=resolve_layer(0.0, rule_cfg.layers),
+            layers=rule_cfg.layers,
+            current_prompt=None,
+            steps=[],
+            result=None,
             yesterday_bonus=yesterday_bonus,
             streak=StreakView(
                 current_streak=player.current_streak,

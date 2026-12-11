@@ -43,6 +43,12 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  getTodayClimb: (deviceId: string, dayDate?: string) => {
+    const q = new URLSearchParams({ device_id: deviceId });
+    if (dayDate) q.set("day_date", dayDate);
+    return request<ClimbStateResponse>(`/api/game/climb/today?${q.toString()}`);
+  },
+
   startClimb: (deviceId: string, dayDate?: string) =>
     request<ClimbStateResponse>("/api/game/climb/start", {
       method: "POST",

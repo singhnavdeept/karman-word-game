@@ -72,8 +72,11 @@ export function App() {
   const [deviceId, setDeviceId] = useState(() => getOrCreateDeviceId());
   const [tab, setTab] = useState<Tab>("play");
   const [climbState, setClimbState] = useState<ClimbStateResponse | null>(null);
+  const [rollingMeters, setRollingMeters] = useState(0);
   const [emotion, setEmotion] = useState<ClimbEmotion>("neutral");
   const [showAccount, setShowAccount] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [soundOn, setSoundOn] = useState(true);
   const [reloadNonce, setReloadNonce] = useState(0);
 
@@ -107,9 +110,15 @@ export function App() {
     const fresh = resetDeviceSession();
     setDeviceId(fresh);
     setClimbState(null);
+    setRollingMeters(0);
     setEmotion("neutral");
+    setMenuOpen(false);
+    setTab("play");
     setReloadNonce((n) => n + 1);
   };
+
+  const totalSteps = climbState?.total_steps ?? 7;
+  const currentStep = climbState?.current_step ?? 0;
 
   return (
     <>
@@ -118,53 +127,153 @@ export function App() {
         maxAltitudeKm={maxAlt}
         layers={skyLayers}
         emotion={tab === "play" ? emotion : "neutral"}
+        steps={tab === "play" ? (climbState?.steps ?? []) : []}
       />
+      <div className="scanlines" aria-hidden="true" />
 
       <div className="app-shell">
-        <header className="topbar">
-          <div className="brand">
-            <h1>Kármán</h1>
-            <span>0 → {(maxAlt * 1000).toLocaleString()} m</span>
+        <header className="telemetry-bar">
+          {/* Top-Left Altitude Telemetry */}
+          <div className="telemetry-box">
+            <div className="telemetry-label">ALTITUDE</div>
+            <div className="telemetry-value">{rollingMeters.toLocaleString()}m</div>
+            <div className="telemetry-sub">
+              {climbState
+                ? `${climbState.current_layer.emoji} ${climbState.current_layer.name.toUpperCase()}`
+                : "KÁRMÁN"}
+            </div>
           </div>
 
-          <nav className="nav-group">
+          {/* Top-Center 7-Pip Step Progress */}
+          {tab === "play" && climbState ? (
+            <div className="pip-header">
+              <div className="pip-row" aria-label="Climb progress">
+                {Array.from({ length: totalSteps }, (_, idx) => {
+                  const doneStep = climbState.steps.find((s) => s.step_index === idx);
+                  let cls = "pip-square";
+                  if (doneStep) {
+                    if (doneStep.burned_up || !doneStep.is_valid || doneStep.timed_out) {
+                      cls += " burn";
+                    } else if (doneStep.net_lift_km >= 14) {
+                      cls += " surge";
+                    } else {
+                      cls += " steady";
+                    }
+                  } else if (climbState.status === "in_progress" && idx === currentStep) {
+                    cls += " current";
+                  }
+                  return <span key={idx} className={cls} />;
+                })}
+              </div>
+              <div className="pip-label">
+                {climbState.status === "completed"
+                  ? `COMPLETE · ${climbState.title.toUpperCase()}`
+                  : climbState.status === "not_started"
+                    ? `PRE-FLIGHT · ${climbState.title.toUpperCase()}`
+                    : `PROMPT ${currentStep + 1} OF ${totalSteps} · ${climbState.title.toUpperCase()}`}
+              </div>
+            </div>
+          ) : (
+            <div className="pip-header">
+              <div className="pip-label">KÁRMÁN · {tab.toUpperCase()}</div>
+            </div>
+          )}
+
+          {/* Top-Right Compact Controls */}
+          <div className="telemetry-right">
+            {tab === "play" && climbState && (
+              <button
+                className={`icon-btn ${drawerOpen ? "active" : ""}`}
+                onClick={() => {
+                  analogSound.playSwitchClack();
+                  setDrawerOpen((v) => !v);
+                }}
+                title="Open Flight Log"
+              >
+                LOG {climbState.steps.length}/{totalSteps}
+              </button>
+            )}
             <button
-              className={`btn ${tab === "play" ? "btn-active" : ""}`}
-              onClick={() => setTab("play")}
+              className={`icon-btn ${soundOn ? "active" : ""}`}
+              onClick={toggleSound}
+              title={soundOn ? "Mute sound & haptics" : "Unmute sound & haptics"}
             >
-              Daily Climb
+              {soundOn ? "🔊" : "🔇"}
             </button>
             <button
-              className={`btn ${tab === "metrics" ? "btn-active" : ""}`}
-              onClick={() => setTab("metrics")}
+              className={`icon-btn ${menuOpen ? "active" : ""}`}
+              onClick={() => {
+                analogSound.playSwitchClack();
+                setMenuOpen((v) => !v);
+              }}
+              title="Menu"
             >
-              Metrics
+              ☰
             </button>
-            <button
-              className={`btn ${tab === "admin" ? "btn-active" : ""}`}
-              onClick={() => setTab("admin")}
-            >
-              Admin
-            </button>
-            <button className="btn" onClick={toggleSound} title="Toggle watch-dial sound & haptics">
-              {soundOn ? "Sound: On" : "Sound: Off"}
-            </button>
-            <button className="btn" onClick={handleResetSession} title="Start fresh session">
-              New Session
-            </button>
-            <button className="btn" onClick={() => setShowAccount(true)}>
-              {climbState?.handle ? `@${climbState.handle}` : "Guest"} ·{" "}
-              {climbState?.streak.current_streak ?? 0}d
-            </button>
-          </nav>
+
+            {menuOpen && (
+              <div className="menu-dropdown">
+                <button
+                  className={`menu-item ${tab === "play" ? "active" : ""}`}
+                  onClick={() => {
+                    setTab("play");
+                    setMenuOpen(false);
+                  }}
+                >
+                  <span>Daily Climb</span>
+                  <span>🚀</span>
+                </button>
+                <button
+                  className={`menu-item ${tab === "metrics" ? "active" : ""}`}
+                  onClick={() => {
+                    setTab("metrics");
+                    setMenuOpen(false);
+                  }}
+                >
+                  <span>Metrics</span>
+                  <span>📊</span>
+                </button>
+                <button
+                  className={`menu-item ${tab === "admin" ? "active" : ""}`}
+                  onClick={() => {
+                    setTab("admin");
+                    setMenuOpen(false);
+                  }}
+                >
+                  <span>Admin Config</span>
+                  <span>⚙️</span>
+                </button>
+                <button
+                  className="menu-item"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setShowAccount(true);
+                  }}
+                >
+                  <span>{climbState?.handle ? `@${climbState.handle}` : "Account / Streak"}</span>
+                  <span>{climbState?.streak.current_streak ?? 0}d</span>
+                </button>
+                <button className="menu-item" onClick={handleResetSession}>
+                  <span>New Session</span>
+                  <span>↺</span>
+                </button>
+              </div>
+            )}
+          </div>
         </header>
 
         {tab === "play" && (
           <ClimbGame
             key={`${deviceId}-${reloadNonce}`}
             deviceId={deviceId}
-            onStateLoaded={setClimbState}
+            onStateLoaded={(st) => {
+              setClimbState(st);
+              setRollingMeters(Math.round(st.current_altitude_km * 1000));
+            }}
+            onRollingMetersChange={setRollingMeters}
             onEmotionChange={setEmotion}
+            drawerOpen={drawerOpen}
+            onDrawerOpenChange={setDrawerOpen}
           />
         )}
         {tab === "metrics" && (

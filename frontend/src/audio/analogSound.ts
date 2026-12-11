@@ -1,8 +1,12 @@
-// Procedural Web Audio + Web Vibration synthesizer modeled after a mechanical watch crown / bezel dial.
+// Procedural Web Audio + Web Vibration synthesizer modeled after a mechanical watch crown
+// plus atmospheric wind pressure that fades to vacuum silence at 100 km (Kármán line).
 
 class AnalogSoundEngine {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private windNode: AudioBufferSourceNode | null = null;
+  private windFilter: BiquadFilterNode | null = null;
+  private windGain: GainNode | null = null;
   private enabled = true;
   private toothParity = 0;
 
@@ -12,6 +16,9 @@ class AnalogSoundEngine {
 
   setEnabled(value: boolean): void {
     this.enabled = value;
+    if (!value && this.windGain && this.ctx) {
+      this.windGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
+    }
   }
 
   private vibrate(pattern: number | number[]): void {
@@ -33,11 +40,48 @@ class AnalogSoundEngine {
     const buf = ctx.createBuffer(1, len, ctx.sampleRate);
     const data = buf.getChannelData(0);
     for (let i = 0; i < len; i++) {
-      // Exponentially decaying noise impulse
       data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.25));
     }
     this.noiseBuffer = buf;
     return buf;
+  }
+
+  private startWindBed(ctx: AudioContext): void {
+    if (this.windNode) return;
+    const dur = 2.0;
+    const len = Math.floor(ctx.sampleRate * dur);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    let b0 = 0;
+    let b1 = 0;
+    let b2 = 0;
+    for (let i = 0; i < len; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.99765 * b0 + white * 0.099046;
+      b1 = 0.963 * b1 + white * 0.2965164;
+      b2 = 0.57 * b2 + white * 1.0526913;
+      data[i] = (b0 + b1 + b2 + white * 0.1848) * 0.04;
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.value = 340;
+
+    const gain = ctx.createGain();
+    gain.gain.value = 0.0;
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start();
+
+    this.windNode = src;
+    this.windFilter = filter;
+    this.windGain = gain;
   }
 
   unlock(): void {
@@ -53,6 +97,23 @@ class AnalogSoundEngine {
     if (this.ctx && this.ctx.state === "suspended") {
       void this.ctx.resume().catch(() => {});
     }
+    if (this.ctx && this.ctx.state === "running") {
+      this.startWindBed(this.ctx);
+    }
+  }
+
+  /** Thin out ambient air rush as altitude rises toward 100 km vacuum silence. */
+  updateAltitudeAtmosphere(altitudeKm: number): void {
+    if (!this.ctx || this.ctx.state !== "running" || !this.windGain || !this.windFilter) return;
+    if (!this.enabled) {
+      this.windGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
+      return;
+    }
+    const density = Math.max(0, 1 - altitudeKm / 100);
+    const targetGain = 0.055 * density * density;
+    const targetCutoff = 120 + 360 * density;
+    this.windGain.gain.setTargetAtTime(targetGain, this.ctx.currentTime, 0.18);
+    this.windFilter.frequency.setTargetAtTime(targetCutoff, this.ctx.currentTime, 0.18);
   }
 
   /** Crisp mechanical watch-bezel / crown detent click when crossing a 1 km dial tooth. */
@@ -67,7 +128,6 @@ class AnalogSoundEngine {
     const pitchJitter = this.toothParity === 0 ? 0.96 : 1.05;
     const ratio = Math.min(1, Math.max(0, progressRatio));
 
-    // 1. Crisp brass/steel pawl snap (bandpass noise burst, ~6ms)
     const noise = this.ctx.createBufferSource();
     noise.buffer = this.ensureNoiseBuffer(this.ctx);
     const nFilter = this.ctx.createBiquadFilter();
@@ -85,7 +145,6 @@ class AnalogSoundEngine {
     noise.start(now);
     noise.stop(now + 0.012);
 
-    // 2. Damped watch-case metallic micro-ring (~12ms)
     const ringOsc = this.ctx.createOscillator();
     const ringGain = this.ctx.createGain();
     ringOsc.type = "triangle";
@@ -100,7 +159,6 @@ class AnalogSoundEngine {
     ringOsc.start(now);
     ringOsc.stop(now + 0.016);
 
-    // 3. Tiny low mechanical body thump (~14ms)
     const bodyOsc = this.ctx.createOscillator();
     const bodyGain = this.ctx.createGain();
     bodyOsc.type = "sine";
@@ -205,7 +263,7 @@ class AnalogSoundEngine {
     });
   }
 
-  /** Mechanical buzzer pulse when the 25s timer expires. */
+  /** Mechanical buzzer pulse when the 25s timer expires or answer burns up. */
   playTimeoutBuzz(): void {
     if (!this.enabled) return;
     this.unlock();

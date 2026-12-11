@@ -37,7 +37,7 @@ async def get_today_climb(
     session: AsyncSession = Depends(get_db),
     service: GameService = Depends(get_game_service),
 ) -> ClimbStateResponse:
-    return await service.start_or_resume_climb(session, device_id, day_date)
+    return await service.preview_or_resume_climb(session, device_id, day_date)
 
 
 @router.post("/climb/answer", response_model=ClimbStateResponse)

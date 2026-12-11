@@ -9,33 +9,60 @@ import { ClimbEmotion } from "./SkyCanvas";
 interface Props {
   deviceId: string;
   onStateLoaded: (state: ClimbStateResponse) => void;
+  onRollingMetersChange: (meters: number) => void;
   onEmotionChange: (emotion: ClimbEmotion) => void;
+  drawerOpen: boolean;
+  onDrawerOpenChange: (open: boolean) => void;
 }
 
 const fmtMeters = (km: number): string => `${Math.round(km * 1000).toLocaleString()} m`;
 
-export function ClimbGame({ deviceId, onStateLoaded, onEmotionChange }: Props) {
+export function ClimbGame({
+  deviceId,
+  onStateLoaded,
+  onRollingMetersChange,
+  onEmotionChange,
+  drawerOpen,
+  onDrawerOpenChange,
+}: Props) {
   const [state, setState] = useState<ClimbStateResponse | null>(null);
   const [answer, setAnswer] = useState("");
   const [secondsLeft, setSecondsLeft] = useState(25);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [launching, setLaunching] = useState(false);
   const [screenBlink, setScreenBlink] = useState(false);
-  const [rollingMeters, setRollingMeters] = useState(0);
+  const [shakeKey, setShakeKey] = useState(0);
   const timeoutSentRef = useRef<number | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   const loadClimb = async () => {
     try {
       setError("");
-      const data = await api.startClimb(deviceId);
+      const data = await api.getTodayClimb(deviceId);
       setState(data);
       setSecondsLeft(data.seconds_remaining);
-      setRollingMeters(Math.round(data.current_altitude_km * 1000));
       onStateLoaded(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load today's climb");
+    }
+  };
+
+  const handleLaunchFlight = async () => {
+    if (launching) return;
+    analogSound.unlock();
+    analogSound.playSwitchClack();
+    setLaunching(true);
+    setError("");
+    try {
+      const started = await api.startClimb(deviceId);
+      setState(started);
+      setSecondsLeft(started.seconds_remaining);
+      onStateLoaded(started);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not launch climb");
+    } finally {
+      setLaunching(false);
     }
   };
 
@@ -68,7 +95,6 @@ export function ClimbGame({ deviceId, onStateLoaded, onEmotionChange }: Props) {
   const countdownNum = Math.max(0, Math.ceil(secondsLeft));
   const isTimeRed = state?.status === "in_progress" && countdownNum <= 6;
 
-  // Derive emotional state for both UI colors and SkyCanvas lighting
   let emotion: ClimbEmotion = "neutral";
   if (state?.status === "in_progress" && countdownNum <= 5) {
     emotion = "urgent";
@@ -94,6 +120,12 @@ export function ClimbGame({ deviceId, onStateLoaded, onEmotionChange }: Props) {
       setSecondsLeft(updated.seconds_remaining);
       setAnswer("");
       onStateLoaded(updated);
+
+      const latest = updated.steps[updated.steps.length - 1];
+      if (latest && (latest.burned_up || (!latest.is_valid && !latest.timed_out))) {
+        setShakeKey((k) => k + 1);
+        analogSound.playTimeoutBuzz();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Submission error");
     } finally {
@@ -124,7 +156,6 @@ export function ClimbGame({ deviceId, onStateLoaded, onEmotionChange }: Props) {
 
   const previousAnswer = [...state.steps].reverse().find((s) => s.is_valid && !s.timed_out);
   const maxAlt = state.max_altitude_km || 120;
-  const maxMeters = Math.round(maxAlt * 1000);
 
   return (
     <>
@@ -134,7 +165,7 @@ export function ClimbGame({ deviceId, onStateLoaded, onEmotionChange }: Props) {
         altitudeKm={state.current_altitude_km}
         maxAltitudeKm={maxAlt}
         layers={state.layers}
-        onDisplayAltitudeChange={setRollingMeters}
+        onDisplayAltitudeChange={onRollingMetersChange}
       />
 
       <main className="center-stage">
@@ -148,17 +179,45 @@ export function ClimbGame({ deviceId, onStateLoaded, onEmotionChange }: Props) {
           </div>
         )}
 
-        {state.status === "in_progress" && state.current_prompt ? (
-          <div className={`floating-prompt-wrap emotion-${emotion}`}>
-            {/* Prominent numeric countdown that turns vivid red as time runs out */}
-            <div className={`countdown-number ${isTimeRed ? "red" : ""}`} aria-live="polite">
-              {countdownNum}
-            </div>
-
+        {state.status === "not_started" ? (
+          <div className="floating-prompt-wrap preflight-wrap">
             <div className="prompt-eyebrow centered-eyebrow">
               <span>
-                PROMPT {state.current_step + 1} / {state.total_steps} · {state.title.toUpperCase()}
+                {state.day_date} · {state.title.toUpperCase()} · LAUNCHPAD 0 M
               </span>
+            </div>
+
+            <h2 className="floating-question">Ready to Fly?</h2>
+
+            <div className="floating-hint" style={{ maxWidth: "520px", margin: "0.85rem auto 0" }}>
+              {state.total_steps} prompts · {state.timer_seconds}s each. Give answers that are{" "}
+              <strong>rare</strong> and <strong>connected</strong> to climb past 100,000 m.
+            </div>
+
+            <div style={{ marginTop: "2rem" }}>
+              <button
+                className="fly-btn"
+                type="button"
+                onClick={handleLaunchFlight}
+                disabled={launching}
+              >
+                {launching ? "IGNITING..." : "IGNITE & FLY →"}
+              </button>
+            </div>
+
+            {error && (
+              <div className="error-text" style={{ marginTop: "0.85rem" }}>
+                {error}
+              </div>
+            )}
+          </div>
+        ) : state.status === "in_progress" && state.current_prompt ? (
+          <div
+            key={shakeKey > 0 ? `shake-${shakeKey}` : "steady"}
+            className={`floating-prompt-wrap emotion-${emotion} ${shakeKey > 0 ? "shake" : ""}`}
+          >
+            <div className={`countdown-number ${isTimeRed ? "red" : ""}`} aria-live="polite">
+              {countdownNum}
             </div>
 
             <h2 className="floating-question">{state.current_prompt.prompt}</h2>
@@ -193,7 +252,7 @@ export function ClimbGame({ deviceId, onStateLoaded, onEmotionChange }: Props) {
                 type="submit"
                 disabled={submitting || !answer.trim()}
               >
-                {submitting ? "..." : "Climb →"}
+                {submitting ? "..." : "CLIMB →"}
               </button>
             </form>
 
@@ -221,56 +280,41 @@ export function ClimbGame({ deviceId, onStateLoaded, onEmotionChange }: Props) {
                 {lastStep.is_valid && !lastStep.timed_out && (
                   <>
                     <span className="dot">·</span>
-                    <span>Rarity {(lastStep.predicted_rarity * 100).toFixed(0)}%</span>
+                    <span>RARITY {(lastStep.predicted_rarity * 100).toFixed(0)}%</span>
                     <span className="dot">·</span>
-                    <span>Chain {(lastStep.chain_similarity * 100).toFixed(0)}%</span>
+                    <span>CHAIN {(lastStep.chain_similarity * 100).toFixed(0)}%</span>
                   </>
                 )}
                 {lastStep.burned_up && (
                   <>
                     <span className="dot">·</span>
-                    <span className="error-text">Thermal burn-up</span>
+                    <span className="error-text">THERMAL BURN-UP</span>
                   </>
                 )}
               </div>
             )}
           </div>
         ) : (
-          state.result && <ShareCard result={state.result} streak={state.streak} />
+          state.result && (
+            <ShareCard
+              result={state.result}
+              streak={state.streak}
+              steps={state.steps}
+              onInspectLog={() => onDrawerOpenChange(true)}
+            />
+          )
         )}
       </main>
 
-      {/* Minimal Corner HUD in meters */}
-      <aside className="corner-hud">
-        <div className={`hud-pill emotion-border-${emotion}`}>
-          <div className="hud-main">
-            <span className="hud-alt">
-              {rollingMeters.toLocaleString()} / {maxMeters.toLocaleString()} m
-            </span>
-            <span className="hud-layer">
-              {state.current_layer.emoji} {state.current_layer.name}
-            </span>
-          </div>
-          <div className="hud-rule">
-            <strong>{state.current_layer.rule_label}:</strong> {state.current_layer.rule_description}
-          </div>
-        </div>
-
-        <button
-          className="btn hud-drawer-btn"
-          type="button"
-          onClick={() => {
-            analogSound.playSwitchClack();
-            setDrawerOpen((v) => !v);
-          }}
-        >
-          {drawerOpen ? "Close Log" : `Flight Log (${state.steps.length}/${state.total_steps})`}
-        </button>
-      </aside>
+      {/* Subtle Layer Rule Footer */}
+      <div className="layer-footer">
+        {state.current_layer.name.toUpperCase()} · {state.current_layer.rule_label.toUpperCase()}:{" "}
+        {state.current_layer.rule_description}
+      </div>
 
       {/* Collapsible Flight Log & Sky Layers Drawer */}
       {drawerOpen && (
-        <div className="drawer-backdrop" onClick={() => setDrawerOpen(false)}>
+        <div className="drawer-backdrop" onClick={() => onDrawerOpenChange(false)}>
           <section className="drawer-panel" onClick={(e) => e.stopPropagation()}>
             <div className="drawer-header">
               <div>
@@ -280,7 +324,7 @@ export function ClimbGame({ deviceId, onStateLoaded, onEmotionChange }: Props) {
                   {state.result?.config_hash ? ` · #${state.result.config_hash.slice(0, 8)}` : ""}
                 </div>
               </div>
-              <button className="btn" onClick={() => setDrawerOpen(false)}>
+              <button className="btn" onClick={() => onDrawerOpenChange(false)}>
                 Close
               </button>
             </div>

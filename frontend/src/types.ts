@@ -117,7 +117,7 @@ export interface ClimbStateResponse {
   handle: string | null;
   day_date: string;
   title: string;
-  status: "in_progress" | "completed";
+  status: "not_started" | "in_progress" | "completed";
   current_step: number;
   total_steps: number;
   timer_seconds: number;

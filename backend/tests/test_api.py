@@ -13,6 +13,15 @@ async def test_full_game_admin_metrics_and_account_flow(test_env):
         app.router.lifespan_context(app),
         AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
     ):
+        # 0. Preview today's climb before clicking Fly (clock has not started)
+        pre = await client.get(
+            "/api/game/climb/today",
+            params={"device_id": "player-wordle-1", "day_date": day},
+        )
+        assert pre.status_code == 200
+        assert pre.json()["status"] == "not_started"
+        assert pre.json()["current_prompt"] is None
+
         # 1. Start daily climb
         r = await client.post(
             "/api/game/climb/start",
