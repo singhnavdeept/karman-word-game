@@ -1,5 +1,3 @@
-import math
-
 from app.scoring.base import (
     ScoringContext,
     StepScoreResult,
@@ -43,9 +41,10 @@ class ScoringEngineV2:
 
         cfg = ctx.daily_config
         chain_quality, echo_drag = banded_chain_score(ctx.chain_similarity)
-        synergy = math.sqrt(max(0.02, ctx.predicted_rarity) * max(0.05, chain_quality))
-        base_component = cfg.base_lift_km * (0.13 + 1.02 * synergy)
-        prompt_component = cfg.base_lift_km * 0.15 * ctx.prompt_relevance
+        rarity_curve = max(0.02, ctx.predicted_rarity) ** 1.22
+        synergy = rarity_curve * (0.42 + 0.63 * chain_quality)
+        base_component = cfg.base_lift_km * (0.06 + 1.25 * synergy)
+        prompt_component = cfg.base_lift_km * (0.06 + 0.14 * ctx.predicted_rarity) * ctx.prompt_relevance
 
         reached = active_layers_up_to(ctx.current_altitude_km, cfg.layers)
         layer_bonus, layer_drag, burned_up, layer_reasons = evaluate_layer_rules(ctx, reached)

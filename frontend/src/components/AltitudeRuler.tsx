@@ -6,19 +6,33 @@ interface Props {
   altitudeKm: number;
   maxAltitudeKm: number;
   layers: LayerConfig[];
+  lastStepRarity?: number;
+  lastStepGainKm?: number;
   onDisplayAltitudeChange?: (altMeters: number) => void;
+}
+
+function tickStepKmForRarity(rarity: number): number {
+  if (rarity >= 0.68) return 0.4;   // Rare find: 400m per tooth -> lots of crisp ticks
+  if (rarity >= 0.35) return 0.65;  // Medium find: 650m per tooth
+  return 1.0;                       // Common find: 1,000m per tooth -> few sparse ticks
 }
 
 export function AltitudeRuler({
   altitudeKm,
   maxAltitudeKm,
   layers,
+  lastStepRarity = 0.35,
+  lastStepGainKm = 8.0,
   onDisplayAltitudeChange,
 }: Props) {
   const clampedTarget = Math.min(maxAltitudeKm, Math.max(0, altitudeKm));
   const targetRef = useRef(clampedTarget);
   const currentRef = useRef(clampedTarget);
-  const lastTickKmRef = useRef(Math.floor(clampedTarget));
+  const rarityRef = useRef(lastStepRarity);
+  const gainRef = useRef(lastStepGainKm);
+  const lastTickIndexRef = useRef(
+    Math.floor(clampedTarget / tickStepKmForRarity(lastStepRarity))
+  );
   const lastLayerNameRef = useRef<string | null>(null);
   const scrubTimeoutRef = useRef<number | null>(null);
   const [displayAlt, setDisplayAlt] = useState(clampedTarget);
@@ -32,6 +46,14 @@ export function AltitudeRuler({
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
+
+  useEffect(() => {
+    rarityRef.current = lastStepRarity;
+    gainRef.current = lastStepGainKm;
+    lastTickIndexRef.current = Math.floor(
+      currentRef.current / tickStepKmForRarity(lastStepRarity)
+    );
+  }, [lastStepRarity, lastStepGainKm]);
 
   useEffect(() => {
     targetRef.current = Math.min(maxAltitudeKm, Math.max(0, altitudeKm));
@@ -62,15 +84,19 @@ export function AltitudeRuler({
       const diff = targetRef.current - currentRef.current;
       const absDiff = Math.abs(diff);
       if (absDiff > 0.015) {
-        // Deliberate, weighted analog scroll (~5.5 clicks/sec decelerating smoothly)
-        const speedKmPerSec = Math.min(5.5, Math.max(0.75, absDiff * 1.35));
+        // Rarer finds wind smoothly faster at peak while keeping every watch-dial tooth audible
+        const maxSpeed = rarityRef.current >= 0.68 ? 6.5 : 4.5;
+        const speedKmPerSec = Math.min(maxSpeed, Math.max(0.75, absDiff * 1.35));
         const step = Math.sign(diff) * Math.min(absDiff, speedKmPerSec * dt);
         currentRef.current += step;
 
-        const kmInt = Math.floor(currentRef.current);
-        if (kmInt !== lastTickKmRef.current) {
-          lastTickKmRef.current = kmInt;
-          analogSound.playDialTick(currentRef.current / Math.max(1, maxAltitudeKm));
+        const stepKm = tickStepKmForRarity(rarityRef.current);
+        const tickIdx = Math.floor(currentRef.current / stepKm);
+        if (tickIdx !== lastTickIndexRef.current) {
+          lastTickIndexRef.current = tickIdx;
+          // Sound intensity scales directly with height increase (soft for +3 km, punchy for +20 km)
+          const gainNorm = Math.min(1, Math.max(0.22, gainRef.current / 20.0));
+          analogSound.playDialTick(currentRef.current / Math.max(1, maxAltitudeKm), gainNorm);
           setNeedlePulse(true);
           window.setTimeout(() => setNeedlePulse(false), 85);
         }
@@ -119,7 +145,7 @@ export function AltitudeRuler({
   const tapeTopPx = needleY - yOnTapeFromTop;
 
   const ticks: number[] = [];
-  for (let km = 0; km <= maxAltitudeKm; km += 2) {
+  for (let km = 0; km <= maxAltitudeKm; km += 1) {
     ticks.push(km);
   }
 

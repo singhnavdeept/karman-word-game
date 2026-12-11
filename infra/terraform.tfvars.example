@@ -1,0 +1,7 @@
+aws_region            = "us-east-1"
+project_name          = "karman"
+db_password           = "replace-with-strong-postgres-password"
+admin_api_key         = "replace-with-strong-admin-key"
+device_signing_secret = "replace-with-strong-device-secret"
+cors_origins          = "https://karman.yourdomain.com"
+acm_certificate_arn   = ""

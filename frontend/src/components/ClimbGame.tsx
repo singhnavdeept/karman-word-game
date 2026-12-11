@@ -165,6 +165,10 @@ export function ClimbGame({
         altitudeKm={state.current_altitude_km}
         maxAltitudeKm={maxAlt}
         layers={state.layers}
+        lastStepRarity={
+          lastStep && lastStep.is_valid && !lastStep.timed_out ? lastStep.predicted_rarity : 0.35
+        }
+        lastStepGainKm={lastStep ? Math.max(0, lastStep.net_lift_km) : 8.0}
         onDisplayAltitudeChange={onRollingMetersChange}
       />
 

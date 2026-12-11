@@ -9,6 +9,7 @@ class AnalogSoundEngine {
   private windGain: GainNode | null = null;
   private enabled = true;
   private toothParity = 0;
+  private lastTickPerfMs = 0;
 
   isEnabled(): boolean {
     return this.enabled;
@@ -116,11 +117,16 @@ class AnalogSoundEngine {
     this.windFilter.frequency.setTargetAtTime(targetCutoff, this.ctx.currentTime, 0.18);
   }
 
-  /** Crisp mechanical watch-bezel / crown detent click when crossing a 1 km dial tooth. */
-  playDialTick(progressRatio = 0.5): void {
+  /** Crisp mechanical watch-bezel / crown detent click scaled by height gain intensity [0.25..1.0]. */
+  playDialTick(progressRatio = 0.5, intensity = 0.65): void {
     if (!this.enabled) return;
+    const perfNow = performance.now();
+    if (perfNow - this.lastTickPerfMs < 38) return;
+    this.lastTickPerfMs = perfNow;
     this.unlock();
-    this.vibrate(6);
+
+    const lvl = Math.min(1, Math.max(0.2, intensity));
+    this.vibrate(Math.max(3, Math.round(3 + lvl * 9)));
     if (!this.ctx || this.ctx.state !== "running") return;
 
     const now = this.ctx.currentTime;
@@ -132,26 +138,26 @@ class AnalogSoundEngine {
     noise.buffer = this.ensureNoiseBuffer(this.ctx);
     const nFilter = this.ctx.createBiquadFilter();
     nFilter.type = "bandpass";
-    nFilter.frequency.setValueAtTime((3600 + ratio * 1400) * pitchJitter, now);
+    nFilter.frequency.setValueAtTime((3200 + ratio * 1500 + lvl * 500) * pitchJitter, now);
     nFilter.Q.setValueAtTime(2.6, now);
 
     const nGain = this.ctx.createGain();
-    nGain.gain.setValueAtTime(0.28, now);
-    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.009);
+    nGain.gain.setValueAtTime(0.09 + lvl * 0.28, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.008 + lvl * 0.004);
 
     noise.connect(nFilter);
     nFilter.connect(nGain);
     nGain.connect(this.ctx.destination);
     noise.start(now);
-    noise.stop(now + 0.012);
+    noise.stop(now + 0.014);
 
     const ringOsc = this.ctx.createOscillator();
     const ringGain = this.ctx.createGain();
     ringOsc.type = "triangle";
-    ringOsc.frequency.setValueAtTime((1950 + ratio * 650) * pitchJitter, now);
-    ringOsc.frequency.exponentialRampToValueAtTime(920, now + 0.012);
+    ringOsc.frequency.setValueAtTime((1750 + ratio * 650 + lvl * 350) * pitchJitter, now);
+    ringOsc.frequency.exponentialRampToValueAtTime(880, now + 0.012);
 
-    ringGain.gain.setValueAtTime(0.09, now);
+    ringGain.gain.setValueAtTime(0.025 + lvl * 0.1, now);
     ringGain.gain.exponentialRampToValueAtTime(0.0008, now + 0.014);
 
     ringOsc.connect(ringGain);
@@ -162,10 +168,10 @@ class AnalogSoundEngine {
     const bodyOsc = this.ctx.createOscillator();
     const bodyGain = this.ctx.createGain();
     bodyOsc.type = "sine";
-    bodyOsc.frequency.setValueAtTime(250 * pitchJitter, now);
-    bodyOsc.frequency.exponentialRampToValueAtTime(85, now + 0.014);
+    bodyOsc.frequency.setValueAtTime((220 + lvl * 70) * pitchJitter, now);
+    bodyOsc.frequency.exponentialRampToValueAtTime(80, now + 0.014);
 
-    bodyGain.gain.setValueAtTime(0.11, now);
+    bodyGain.gain.setValueAtTime(0.03 + lvl * 0.12, now);
     bodyGain.gain.exponentialRampToValueAtTime(0.001, now + 0.015);
 
     bodyOsc.connect(bodyGain);
